@@ -1,0 +1,95 @@
+name: SolidCraft
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/solidcraft.yml]
+permissions:
+  contents: read
+concurrency:
+  group: solidcraft
+  cancel-in-progress: true
+env:
+  SOURCE: 27dd4ad1a8d6bc179f81b36f889632055ac77e6e
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 355
+    env:
+      # Environment settings only: no source file is changed.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: tangency-labs/solidcraft
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Machine
+        run: |
+          df -h /c /d || true
+          echo "processors $NUMBER_OF_PROCESSORS"
+          rustc --version
+      - name: Build the check runner
+        run: time cargo build --locked -p xtask
+      - name: Build the command-line program
+        run: time cargo build --release --locked -p solidcraft-cli
+      - name: Size, and that no source file changed
+        if: always()
+        run: |
+          df -h /d || true
+          git status --short | head
+          ls -la target/release/*.exe target/debug/*.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: programs
+          retention-days: 3
+          path: |
+            target/release/solidcraft-cli.exe
+            target/debug/xtask.exe
+  check:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [oracle, kernel-cases]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: tangency-labs/solidcraft
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: programs
+          path: target
+      - name: Run ${{ matrix.what }}
+        run: |
+          set +e
+          time target/debug/xtask.exe ${{ matrix.what }} --cli "$(pwd -W)/target/release/solidcraft-cli.exe" > run.txt 2>&1
+          echo "exit code $?" | tee -a run.txt
+          tail -40 run.txt
+      - name: Differences from the published page
+        if: always()
+        run: |
+          git diff --stat
+          git diff -U0 -- docs | head -400 | tee difference.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.what }}
+          retention-days: 3
+          path: |
+            run.txt
+            difference.txt
+            docs/oracle.md
+            docs/kernel-cases.md
+            target/kernel-cases/results.json
