@@ -1,0 +1,72 @@
+name: SolidCraft window
+# How much memory and time SolidCraft's window crate needs to build on a machine with 16 GB.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/solidcraft-window.yml]
+permissions:
+  contents: read
+concurrency:
+  group: solidcraft-window
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 300
+    env:
+      # Environment settings only: no source file is changed.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: tangency-labs/solidcraft
+          ref: 6300d9e68c
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Machine
+        shell: pwsh
+        run: |
+          $o = Get-CimInstance Win32_OperatingSystem
+          "memory GB {0:n1}, with page file {1:n1}, processors {2}" -f ($o.TotalVisibleMemorySize/1MB), ($o.TotalVirtualMemorySize/1MB), $env:NUMBER_OF_PROCESSORS
+          rustc --version
+      - name: Build the window crate and watch its memory
+        shell: pwsh
+        run: |
+          $watch = Start-Job {
+            param($file)
+            $peak = @{}; $first = @{}; $last = @{}; $most = 0
+            while ($true) {
+              $all = 0
+              foreach ($p in Get-CimInstance Win32_Process -Filter "Name='rustc.exe'") {
+                if ($p.CommandLine -match '--crate-name (\S+)') {
+                  $n = $matches[1]; $gb = $p.PageFileUsage / 1MB; $all += $gb
+                  $top = $p.PeakPageFileUsage / 1MB
+                  if (-not $first[$n]) { $first[$n] = Get-Date }
+                  $last[$n] = Get-Date
+                  if ($top -gt $peak[$n]) { $peak[$n] = $top }
+                }
+              }
+              if ($all -gt $most) { $most = $all }
+              $lines = $peak.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 25 | ForEach-Object {
+                "{0,6:n1} GB {1,6:n1} min  {2}" -f $_.Value, (($last[$_.Key] - $first[$_.Key]).TotalMinutes), $_.Key }
+              @("most at one time: {0:n1} GB" -f $most) + $lines | Set-Content $file
+              Start-Sleep 2
+            }
+          } -ArgumentList "$env:RUNNER_TEMP\memory.txt"
+          $t = Get-Date
+          cargo build --release --locked -j 2 -p solidcraft-ui-egui --no-default-features --features solidcore,mesh-convert,cadir --timings
+          $code = $LASTEXITCODE
+          "minutes: {0:n1}, ended with $code" -f ((Get-Date) - $t).TotalMinutes
+          Stop-Job $watch
+          Get-Content "$env:RUNNER_TEMP\memory.txt"
+          exit $code
+      - name: Size on disk
+        if: always()
+        run: du -sh target || true
