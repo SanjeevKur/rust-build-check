@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: tangency-labs/solidcraft
-          ref: 6300d9e68c
+          ref: refs/tags/v0.72.0
           fetch-depth: 1
           persist-credentials: false
       - name: Machine
