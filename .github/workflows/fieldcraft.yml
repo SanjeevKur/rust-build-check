@@ -1,0 +1,53 @@
+name: FieldCraft
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/fieldcraft.yml]
+permissions:
+  contents: read
+concurrency:
+  group: fieldcraft
+  cancel-in-progress: true
+env:
+  SOURCE: 816c23823f9033b697a283b21a0535a923a6a58e
+defaults:
+  run:
+    shell: bash
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [fieldcraft-engine, fieldcraft-geometry, fieldcraft-ui-egui]
+    env:
+      # Environment settings only: no source file is changed.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: tangency-labs/fieldcraft
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Machine
+        run: |
+          df -h /c /d || true
+          echo "processors $NUMBER_OF_PROCESSORS"
+          rustc --version
+      - name: Tests of ${{ matrix.package }}
+        run: |
+          set +e
+          time cargo test --locked --no-fail-fast --config 'profile.dev.package.epaint.debug-assertions=false' -p ${{ matrix.package }} --lib --tests > run.txt 2>&1
+          echo "exit code $?" | tee -a run.txt
+          grep -E '^test result:|\.\.\. FAILED|^error' run.txt | cut -c1-200
+          git status --short | head
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.package }}
+          retention-days: 3
+          path: run.txt
